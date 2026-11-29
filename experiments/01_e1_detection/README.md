@@ -17,6 +17,8 @@ cd experiments
 uv run --project ../lib python 01_e1_detection/run.py --sweep imgsz
 uv run --project ../lib python 01_e1_detection/run.py --sweep conf --imgsz <wybrany>
 uv run --project ../lib python 01_e1_detection/run.py --sweep track_buffer --imgsz <..> --conf <..>
+# kontrolnie: tracker z fuse_score=False (botsort.yaml bez zmian)
+uv run --project ../lib python 01_e1_detection/run.py --sweep conf --imgsz 1280 --no-fuse-score
 ```
 
 ## Metoda
@@ -159,3 +161,92 @@ fps YOLO = 1000 / średnia (preprocess + inference + postprocess) z
 
 Do wyboru imgsz przez autora: `compare/yolo_<idx>.png` (ramki co 5 s),
 `compare/camera__directional__all_<last>.png`, `plots/<nagranie>_*.png`.
+
+## Run: sweep conf (2026-11-29, `results/01_e1_detection/20261129-182810_conf`)
+
+imgsz 1280, tb 30, 16 konfiguracji (cache z sweepu imgsz, bez ponownego YOLO).
+
+Detekcje/klatkę (średnio):
+
+| Nagranie | 0,10 | 0,15 | 0,25 | 0,40 |
+|---|---|---|---|---|
+| walking_people | 43,5 | 40,1 | 36,1 | 32,3 |
+| SK Fizyka | 20,3 | 16,6 | 13,3 | 10,3 |
+| GM Fontanna | 30,9 | 27,8 | 24,0 | 20,9 |
+| SK Golski | 12,6 | 10,4 | 8,9 | 7,8 |
+
+**conf 0,10 / 0,15 / 0,25 dają identyczne tracki** (`tracks.csv` bajt
+w bajt, więc i mapy). Przyczyna: detekcje ze score < 0,3 nie wpływają na
+BoT-SORT, bo etap 2 ByteTrack jest martwy przy `fuse_score: True`
+(NOTES §3). Przy conf 0,10 to 20–40% detekcji na klatkę (pasmo 0,1–0,3),
+widocznych na `frames/yolo/`, ale nieużywanych przez tracker.
+
+Jedyna realna zmiana, 0,25 → 0,40:
+
+| Nagranie | Tracki < 1 s | Tracki z przerwami | Mediana tracka [s] |
+|---|---|---|---|
+| walking_people | 24,7% → 28,1% | 50 → 64 | 3,88 → 3,56 |
+| SK Fizyka | 39,5% → 40,8% | 48 → 48 | 1,90 → 1,80 |
+| GM Fontanna | 19,2% → 24,0% | 75 → 85 | 3,00 → 3,00 |
+| SK Golski | 48,7% → 57,1% | 35 → 37 | 1,05 → 0,65 |
+
+0,40 wycina pasmo 0,3–0,4, które przedłużało istniejące trajektorie.
+
+### Kontrolnie: `fuse_score: False` (`results/01_e1_detection/20261129-191533_conf_nofuse`)
+
+Etap 2 ożywa, conf zaczyna mieć znaczenie (niższy = lepsza ciągłość).
+fuse włączony / wyłączony:
+
+| Nagranie | conf | Tracki z przerwami | Tracki < 1 s [%] | Mediana tracka [s] |
+|---|---|---|---|---|
+| walking_people | 0,10 | 50 / 23 | 24,7 / 20,7 | 3,88 / 4,52 |
+| walking_people | 0,25 | 50 / 41 | 24,7 / 20,2 | 3,88 / 4,64 |
+| SK Fizyka | 0,10 | 48 / 31 | 39,5 / 28,8 | 1,90 / 3,10 |
+| SK Fizyka | 0,25 | 48 / 52 | 39,5 / 36,4 | 1,90 / 2,10 |
+| GM Fontanna | 0,10 | 75 / 40 | 19,2 / 16,7 | 3,00 / 3,22 |
+| GM Fontanna | 0,25 | 75 / 68 | 19,2 / 19,5 | 3,00 / 3,05 |
+| SK Golski | 0,10 | 35 / 30 | 48,7 / 41,4 | 1,05 / 1,48 |
+| SK Golski | 0,25 | 35 / 40 | 48,7 / 47,3 | 1,05 / 1,10 |
+
+Pełne tabele: `e1_summary.csv` obu runów. Metryki nie mówią, czy dłuższe
+tracki są poprawne (ID switchy nie mierzymy).
+
+### Decyzja: conf = 0,25, `fuse_score: True` (autor, 2026-11-29)
+
+Tracker poza zakresem badań, tracking satysfakcjonujący, więc
+`fuse_score` zostaje. Przy tej konfiguracji conf ≤ 0,3 jest równoważny dla
+map, 0,40 pogarsza ciągłość; wybrano wartość z pracy (0,25).
+
+
+## Run: sweep track_buffer (2026-11-29, `results/01_e1_detection/20261129-212549_track_buffer`)
+
+imgsz 1280, conf 0,25, L = 1 / 5 / 10 / 20 / 30 kl., 20 konfiguracji (cache,
+tylko BoT-SORT offline). `track_buffer` to liczba klatek niezależnie od fps
+(30 kl. = 1,2 s przy 25 fps walking_people, 1,5 s przy 20 fps PW).
+
+| Nagranie | Unikalne ID | Mediana tracka [s] | Tracki < 1 s [%] | Tracki z przerwami |
+|---|---|---|---|---|
+| walking_people | 125 / 103 / 97 / 90 / 89 | 1,64 / 2,40 / 3,20 / 3,82 / 3,88 | 45,6 / 35,0 / 28,9 / 25,6 / 24,7 | 53 / 52 / 54 / 51 / 50 |
+| SK Fizyka | 149 / 103 / 93 / 80 / 76 | 0,70 / 1,40 / 1,55 / 1,75 / 1,90 | 55,7 / 46,6 / 46,2 / 38,8 / 39,5 | 76 / 65 / 60 / 51 / 48 |
+| GM Fontanna | 166 / 140 / 134 / 129 / 125 | 2,20 / 2,90 / 2,95 / 3,00 / 3,00 | 34,3 / 26,4 / 25,4 / 20,2 / 19,2 | 78 / 75 / 77 / 77 / 75 |
+| SK Golski | 94 / 79 / 75 / 75 / 74 | 0,88 / 1,05 / 1,05 / 1,05 / 1,05 | 53,2 / 48,1 / 49,3 / 49,3 / 48,6 | 43 / 40 / 37 / 36 / 35 |
+
+(kolejno L = 1 / 5 / 10 / 20 / 30)
+
+- Większe L poprawia ciągłość na wszystkich nagraniach (mniej ID, dłuższe
+  tracki), ale z malejącym zyskiem: najwięcej daje 1 → 5–10, 20 → 30 to
+  już niewielkie zmiany, SK Golski stoi od L = 10.
+- Tracki/klatkę rosną tylko o 1–4% (np. walking_people 33,1 → 33,6):
+  zgubiony track nie trafia do wyjścia, więc L prawie nie zmienia liczby
+  osób w klatce ani map gęstości. Wpływa na ciągłość trajektorii, czyli na
+  mapy kierunkowe, prędkości, ROI/tripwire.
+- L nie usuwa fragmentacji: SK Golski przy L = 30 nadal ~49% tracków < 1 s.
+  Rwanie się wynika raczej z braku podtrzymania tracków słabymi detekcjami
+  (`fuse_score: True`, NOTES §3) niż z czasu życia zgubionego tracka.
+- ID switchy nie mierzymy: większe L zwiększa ryzyko przypięcia zgubionego
+  tracka do innej osoby, czego metryki nie pokazują.
+
+### Decyzja: track_buffer = L = 30 (autor, 2026-11-29)
+
+Wartość bazowa: najlepsza ciągłość na wszystkich nagraniach, krzywa
+wypłaszczona już przy 20–30. Wyższych wartości nie sprawdzano.

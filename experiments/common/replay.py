@@ -34,6 +34,7 @@ from common.videos import VideoSpec
 class ReplayConfig:
     conf: float = 0.25
     track_buffer: int = 30
+    tracker_overrides: dict[str, Any] = field(default_factory=dict)  # extra botsort.yaml overrides (e.g. fuse_score)
     map_params: MapParams = field(default_factory=MapParams)  # max_lost_frames forced = track_buffer
     vis: VisParams = field(default_factory=VisParams)
     save_frames: list[int] = field(default_factory=list)  # YOLO frames (+ maps if map_frames is None)
@@ -74,7 +75,7 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
     fps = float(md.fps)
 
     cfg.map_params.max_lost_frames = cfg.track_buffer  # L = track_buffer (PLAN.md E1)
-    tcfg = tracker_config(track_buffer=cfg.track_buffer)
+    tcfg = tracker_config(track_buffer=cfg.track_buffer, **cfg.tracker_overrides)
     tracker = OfflineTracker(tcfg, cache.orig_shape)
     suite = HeatmapSuite(md, video, cfg.map_params)
     renderer = MapRenderer(cfg.vis)

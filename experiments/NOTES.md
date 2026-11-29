@@ -133,3 +133,61 @@ Dwa przypadki brzegowe przerywały przetwarzanie nagrania wyjątkiem:
 - Przy małym `track_buffer` (E1: 1 kl.) takich sytuacji jest więcej, bo
   tracki częściej giną i zakładane są od nowa.
 
+
+## 3. BoT-SORT: drugi etap dopasowania (ByteTrack) nie działa
+
+Dotyczy: `lib/config/botsort.yaml` (`fuse_score: True`, `track_high_thresh`
+0,3, `track_low_thresh` 0,1, `new_track_thresh` 0,4, `match_thresh` 0,85),
+ultralytics 8.4.37 (`trackers/byte_tracker.py`, `trackers/utils/matching.py`).
+Znalezione przy sweepie conf w E1 (2026-11-29):
+`results/01_e1_detection/20261129-182810_conf`.
+
+### Obserwacja
+
+conf detekcji 0,10 / 0,15 / 0,25 (imgsz 1280, tb 30) dają `tracks.csv`
+identyczne bajt w bajt na wszystkich 4 nagraniach, choć liczba detekcji
+spada o 17–35%. Zmienia się dopiero przy conf 0,40.
+
+### Przyczyna
+
+Tracker traktuje detekcję zależnie od jej score:
+
+| Krok | Warunek | Koszt / próg |
+|---|---|---|
+| etap 1: dopasowanie do tracków | score ≥ 0,3 | `1 − IoU·score ≤ 0,85`, czyli IoU·score ≥ 0,15 |
+| etap 2: podtrzymanie tracków słabymi detekcjami | 0,1 < score < 0,3 | `1 − IoU·score ≤ 0,5` (próg na sztywno w kodzie) |
+| nowy track | score ≥ 0,4 | – |
+
+Przy `fuse_score: True` etap 2 wymaga IoU·score ≥ 0,5, co dla score < 0,3
+jest niemożliwe nawet przy IoU = 1. Etap 2 jest więc martwy, a detekcje
+poniżej 0,3 nie mają żadnego wpływu na tracki i mapy. Empirycznie
+(walking_people): 2988 kandydatów do etapu 2 przy conf 0,10, 0 dopasowań.
+O tym, co trafia do map, decyduje `track_high_thresh` = 0,3, conf detekcji
+tylko wtedy, gdy jest od niego wyższy.
+
+### Sprawdzenie kontrolne: `fuse_score: False`
+
+`run.py --no-fuse-score` (override w kodzie, YAML bez zmian):
+`results/01_e1_detection/20261129-191533_conf_nofuse`. Etap 2 ożywa (631
+dopasowań przy conf 0,10) i conf zaczyna mieć znaczenie: przy conf 0,10
+mniej tracków z przerwami (walking_people 50 → 23, GM Fontanna 75 → 40),
+dłuższa mediana tracka (SK Fizyka 1,9 → 3,1 s), mniej tracków < 1 s.
+Metryki nie pokazują, czy dłuższe tracki są poprawne (ryzyko przyklejenia
+do fałszywej detekcji / przeskoku na sąsiada, ID switchy nie mierzymy).
+`fuse_score` zmienia też etap 1 (bez niego wystarczy IoU ≥ 0,15).
+
+Decyzja autora: `fuse_score: True` zostaje (tracker poza zakresem badań,
+tracking satysfakcjonujący), conf = 0,25.
+
+### Do wspomnienia w pracy
+
+- Przy domyślnych progach trackera conf detekcji ≤ 0,3 jest równoważny
+  dla map; sweep conf faktycznie bada tylko obszar powyżej 0,3.
+- Słabe detekcje (np. częściowo zasłonięte osoby) nie podtrzymują
+  trajektorii, co sprzyja jej rwaniu się. Możliwa poprawa:
+  `fuse_score: False` (poza zakresem pracy).
+- Większy `track_buffer` tego nie kompensuje: sweep L w E1
+  (`results/01_e1_detection/20261129-212549_track_buffer`) daje płaską
+  krzywą przy L = 20–30, a SK Golski przy L = 30 nadal ma ~49% tracków
+  krótszych niż 1 s. L przedłuża życie zgubionego tracka, ale nie pomaga,
+  gdy detekcja jest obecna, tylko słaba.

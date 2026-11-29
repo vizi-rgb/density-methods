@@ -67,8 +67,8 @@ parametry detekcji w kodzie.
 | Parametr | Wybrane | Etap | Run | Uzasadnienie |
 |---|---|---|---|---|
 | imgsz | **1280** | E1 | `results/01_e1_detection/20261128-233444_imgsz` | vs 960: więcej pewnych detekcji (conf ≥ 0,4) i długich trajektorii, mapy głębiej w kadr, udział punktów w długich trackach ~bez zmian; 1920 odrzucony z powodu kosztu (fps YOLO 12, +~200 MB) przy malejącym zysku. Szczegóły: `01_e1_detection/README.md` |
-| conf | – | E1 | – | – |
-| track_buffer / L | – | E1 | – | – |
+| conf | **0,25** (= baza) | E1 | `results/01_e1_detection/20261129-182810_conf` | przy stałych progach BoT-SORT (`fuse_score: True`) conf 0,10 / 0,15 / 0,25 dają identyczne tracki i mapy (detekcje < 0,3 nie wpływają na tracker, NOTES §3); 0,40 pogarsza ciągłość (więcej tracków < 1 s i z przerwami); wybrano wartość z pracy. Szczegóły: `01_e1_detection/README.md` |
+| track_buffer / L | **30** (= baza) | E1 | `results/01_e1_detection/20261129-212549_track_buffer` | ciągłość rośnie z L na wszystkich nagraniach (walking_people: ID 125 → 89, mediana tracka 1,64 → 3,88 s przy L 1 → 30), krzywa płaska przy 20–30; tracki/klatkę ~bez zmian (+1–4%); fragmentacja SK Golski (~49% tracków < 1 s) nie zależy od L. Szczegóły: `01_e1_detection/README.md` |
 | N | – | E2 | – | – |
 | progi prędkości | – | E2 | – | – |
 | cluster_eps | – | E2 | – | – |
@@ -123,6 +123,12 @@ Skutek dla sweepu conf przy stałych progach trackera:
 - conf 0,40: etap 2 pusty, wszystkie detekcje mogą zakładać tracki.
 - Mapy biorą tylko punkty z track_id, więc różnice map między 0,10–0,25
   mogą być małe. To wynik sam w sobie (do NOTES.md), nie błąd.
+- **Korekta (2026-11-29, sweep conf):** etap 2 w naszej konfiguracji nie
+  działa wcale. Przy `fuse_score: True` koszt = 1 − IoU·score, próg etapu 2
+  = 0,5 (na sztywno w ultralytics), więc dopasowanie wymaga IoU·score > 0,5,
+  niemożliwe dla score < 0,3. conf 0,10 / 0,15 / 0,25 dają tracki identyczne
+  bajt w bajt (NOTES §3). `fuse_score` zostaje True (autor: tracker poza
+  zakresem badań, tracking satysfakcjonujący).
 - Decyzja autora (2026-11-28): **wariant A**, sweep tylko conf detekcji,
   progi trackera stałe (= definicja parametru w pracy). W danych pobocznych
   liczność detekcji w pasmach progów trackera (≤0,1, 0,1–0,3, 0,3–0,4,
@@ -154,13 +160,13 @@ Zadania:
 - [x] skrypt `01_e1_detection/run.py` (sweep imgsz / conf / track_buffer, `e1_summary.csv`, compare/, plots/)
 - [x] sweep imgsz — wszystkie 4 nagrania (run `results/01_e1_detection/20261128-233444_imgsz`; wyniki w `01_e1_detection/README.md`)
 - [x] wybór imgsz: **1280** (autor, 2026-11-29)
-- [ ] sweep conf — wszystkie 4 nagrania, imgsz 1280 (cache gotowy, tylko replay ~15 min): `uv run --project ../lib python 01_e1_detection/run.py --sweep conf --imgsz 1280`
-- [ ] sweep track_buffer — wszystkie 4 nagrania (po wyborze conf)
+- [x] sweep conf — wszystkie 4 nagrania, imgsz 1280 (run `results/01_e1_detection/20261129-182810_conf`); wybór conf: **0,25** (autor, 2026-11-29)
+- [x] sweep track_buffer — wszystkie 4 nagrania, imgsz 1280, conf 0,25 (run `results/01_e1_detection/20261129-212549_track_buffer`); wybór L: **30** (autor, 2026-11-29)
 - [x] PW w tych samych runach co walking_people (`--videos`, domyślnie wszystkie 4)
 - [x] klatki (decyzja autora 2026-11-26): dla każdej konfiguracji ramki prosto z YOLO (`raw.plot()`) + te same klatki po naszych modułach heatmap (ostatnia klatka mapy `all` bez zaniku, wybrane typy map) + zestawienie obok siebie
 - [ ] klatki z artefaktami, wskazane przez metryki (skoki liczby detekcji, krótkie tracki, nowe ID): ramki YOLO + heatmapa
 - [x] dane per konfiguracja: detekcje/klatkę, tracki, rozkład conf, fps (YOLO / całość), szczytowy RSS; porównawcza tabela `e1_summary.csv` (1 wiersz = 1 konfiguracja)
-- [ ] wybór wartości → tabela „Wybrane wartości”
+- [x] wybór wartości → tabela „Wybrane wartości” (imgsz 1280, conf 0,25, L 30)
 
 Zapis wyników E1:
 
@@ -258,3 +264,5 @@ Pełny potok: detekcja + tracking + wszystkie mapy + rysowanie i zapis klatek ws
 | 2026-11-28 | E1 | – | decyzje: conf wariant A, tb 30 w sweepie, PW całe; wszystkie nagrania i homografie PW dostępne; propozycja odstępu klatek z zanikiem: co 2 s |
 | 2026-11-29 | E1 | `results/01_e1_detection/20261128-233444_imgsz` | sweep imgsz (16 konf.): det/kl. ×1,5–2,4 (640→1920), fps YOLO 55→12, RSS +~330 MB; fragmentacja (tracki < 1 s) rośnie przy 1280/1920; wybór imgsz: autor |
 | 2026-11-29 | E1 | `results/01_e1_detection/20261128-233444_imgsz` | wybrano imgsz = 1280 (autor); uzasadnienie + tabele 960→1280 i 1280→1920 w `01_e1_detection/README.md`; następny: sweep conf przy imgsz 1280 |
+| 2026-11-29 | E1 | `results/01_e1_detection/20261129-182810_conf`, `results/01_e1_detection/20261129-191533_conf_nofuse` | sweep conf (imgsz 1280, tb 30): 0,10–0,25 identyczne tracki (etap 2 BYTE martwy przez `fuse_score`), 0,40 gorsza ciągłość; kontrolnie `fuse_score: False` (lepsza ciągłość przy niskim conf), autor zostawia `fuse_score: True`; wybrano conf = 0,25; następny: sweep track_buffer (imgsz 1280, conf 0,25) |
+| 2026-11-29 | E1 | `results/01_e1_detection/20261129-212549_track_buffer` | sweep track_buffer (imgsz 1280, conf 0,25, L 1/5/10/20/30): ciągłość rośnie z L z malejącym zyskiem (płasko przy 20–30), tracki/klatkę +1–4%, fragmentacja SK Golski niezależna od L; wybrano L = 30 (autor); wybór wartości E1 zakończony |

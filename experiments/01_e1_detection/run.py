@@ -123,6 +123,8 @@ def main() -> None:
     ap.add_argument("--map-frames", default="last", help="frames with map overlays (no decay -> last)")
     ap.add_argument("--maps", default=",".join(DEFAULT_MAPS), help="'all' or comma list of map names")
     ap.add_argument("--stats-every", type=int, default=1)
+    ap.add_argument("--no-fuse-score", action="store_true",
+                    help="tracker override fuse_score=False (botsort.yaml untouched); revives BYTE second stage")
     args = ap.parse_args()
 
     values = parse_values(args.sweep, args.values)
@@ -130,7 +132,8 @@ def main() -> None:
     bad = [v for v in args.videos.split(",") if v not in VIDEOS]
     assert not bad, bad
 
-    tag = args.sweep + (f"_f{args.max_frames}" if args.max_frames else "")
+    tracker_overrides = {"fuse_score": False} if args.no_fuse_score else {}
+    tag = args.sweep + ("_nofuse" if args.no_fuse_score else "") + (f"_f{args.max_frames}" if args.max_frames else "")
     run_dir = make_run_dir(EXPERIMENT, tag)
     params = {**vars(args), "values": values, "videos": [v.name for v in videos], "base": BASE}
     params["video_paths"] = {v.name: v.path for v in videos}
@@ -154,6 +157,7 @@ def main() -> None:
             cfg = ReplayConfig(
                 conf=conf,
                 track_buffer=tb,
+                tracker_overrides=tracker_overrides,
                 save_frames=parse_frame_list(args.yolo_frames, n, video_fps),
                 map_frames=parse_frame_list(args.map_frames, n, video_fps),
                 save_maps=None if args.maps == "all" else args.maps.split(","),

@@ -5,6 +5,8 @@ GET /api/heatmaps/{job_id} and the SSE stream can reflect real state.
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import logging
 from pathlib import Path
 from typing import Any, Protocol
@@ -32,6 +34,7 @@ def process_video(
     heatmap_request: dict[str, Any],
     base_url: str,
     transformation_matrix: list[list[float]],
+    real_world_points: list[list[float]] | None = None,
 ) -> None:
     job = get_current_job()
     if job is None:
@@ -44,6 +47,7 @@ def process_video(
         base_url,
         transformation_matrix,
         get_settings(),
+        real_world_points,
     )
 
 
@@ -55,6 +59,7 @@ def run_job(
     base_url: str,
     transformation_matrix: list[list[float]],
     settings: Settings,
+    real_world_points: list[list[float]] | None = None,
 ) -> None:
     encoder: Mp4Encoder | None = None
     try:
@@ -71,7 +76,12 @@ def run_job(
 
         frames_done = 0
         for frame in pipeline.run(
-            video_path, metadata, heatmap_request, settings, transformation_matrix
+            video_path,
+            metadata,
+            heatmap_request,
+            settings,
+            transformation_matrix,
+            real_world_points=real_world_points,
         ):
             encoder.write_frame(frame)
 
@@ -107,6 +117,21 @@ def run_job(
         job.meta["error"] = str(exc)
         job.save_meta()
         raise
+    finally:
+        _release_memory()
+
+
+def _release_memory() -> None:
+    """SimpleWorker processes live across jobs, and glibc keeps the freed
+    model/frame heap mapped instead of returning it to the OS — measured
+    ~330 MB per worker on a 4K job. With several workers in one
+    memory-limited container that idle heap is what pushes the next job
+    into the OOM killer."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # not glibc (e.g. macOS local dev); nothing to trim
 
 
 def _update_progress(job: _JobMeta, frames_done: int, total_frames: int) -> None:

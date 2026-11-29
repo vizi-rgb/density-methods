@@ -12,7 +12,7 @@ from app.services.storage import (
     ensure_base_dirs,
     finalize_video_path,
     new_id,
-    save_calibration_matrix,
+    save_calibration,
     staging_video_path,
     video_source_path,
     video_url,
@@ -112,4 +112,10 @@ async def set_calibration(video_id: str, calibration: CalibrationRequest) -> Non
             "Points do not form a valid quadrilateral.",
         )
 
-    save_calibration_matrix(settings, video_id, matrix.tolist())
+    save_calibration(
+        settings,
+        video_id,
+        matrix.tolist(),
+        calibration.camera_points,
+        calibration.real_world_points,
+    )

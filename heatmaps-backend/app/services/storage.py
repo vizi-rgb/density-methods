@@ -50,19 +50,40 @@ def calibration_path(settings: Settings, video_id: str) -> Path:
     return video_dir(settings, video_id) / "calibration.json"
 
 
-def save_calibration_matrix(
-    settings: Settings, video_id: str, matrix: list[list[float]]
+Point = list[float]
+Matrix = list[list[float]]
+
+
+def save_calibration(
+    settings: Settings,
+    video_id: str,
+    matrix: Matrix,
+    camera_points: list[Point],
+    real_world_points: list[Point],
 ) -> None:
-    calibration_path(settings, video_id).write_text(json.dumps(matrix))
+    calibration_path(settings, video_id).write_text(
+        json.dumps(
+            {
+                "matrix": matrix,
+                "camera_points": camera_points,
+                "real_world_points": real_world_points,
+            }
+        )
+    )
 
 
-def load_calibration_matrix(
+def load_calibration(
     settings: Settings, video_id: str
-) -> list[list[float]] | None:
+) -> tuple[Matrix, list[Point] | None] | None:
+    """`(matrix, real_world_points)` for `video_id`, or None if uncalibrated.
+    Legacy files hold just the bare 3x3 matrix — their points are None."""
     path = calibration_path(settings, video_id)
     if not path.exists():
         return None
-    return json.loads(path.read_text())
+    data = json.loads(path.read_text())
+    if isinstance(data, list):
+        return data, None
+    return data["matrix"], data.get("real_world_points")
 
 
 def job_output_path(settings: Settings, job_id: str) -> Path:

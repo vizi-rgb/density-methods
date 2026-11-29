@@ -20,8 +20,11 @@ def _create_video(settings) -> str:
 def _capture_process_video(monkeypatch):
     calls: list[list[list[float]]] = []
 
-    def _fake_process_video(job_id, video_path_str, heatmap_request, base_url, transformation_matrix):
-        calls.append(transformation_matrix)
+    def _fake_process_video(
+        job_id, video_path_str, heatmap_request, base_url, transformation_matrix,
+        real_world_points=None,
+    ):
+        calls.append((transformation_matrix, real_world_points))
         job = get_current_job()
         assert job is not None
         job.meta["output"] = {
@@ -97,8 +100,9 @@ def test_heatmap_job_uses_calibrated_matrix(client, settings, monkeypatch) -> No
     assert response.status_code == 202
 
     assert len(calls) == 1
-    expected = cv2_matrix()
-    assert np.allclose(calls[0], expected)
+    matrix, real_world_points = calls[0]
+    assert np.allclose(matrix, cv2_matrix())
+    assert real_world_points == _REAL_WORLD_POINTS
 
 
 def test_heatmap_job_falls_back_to_default_matrix_when_uncalibrated(
@@ -114,7 +118,9 @@ def test_heatmap_job_falls_back_to_default_matrix_when_uncalibrated(
     assert response.status_code == 202
 
     assert len(calls) == 1
-    assert np.allclose(calls[0], CameraInfo().get_transformation_matrix())
+    matrix, real_world_points = calls[0]
+    assert np.allclose(matrix, CameraInfo().get_transformation_matrix())
+    assert np.allclose(real_world_points, CameraInfo().real_world_pts)
 
 
 def cv2_matrix() -> np.ndarray:

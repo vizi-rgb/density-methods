@@ -13,13 +13,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     data_dir: Path = BACKEND_ROOT / "data"
-    max_upload_mb: int = 500
+    max_upload_mb: int = 1000
 
     cors_origins: list[str] = ["http://localhost:5173"]
 
     # job state kept in Redis (RQ job meta); how long a finished job's
     # state/output stays queryable via GET /api/heatmaps/{job_id}.
     job_ttl_seconds: int = 24 * 60 * 60
+
+    # max runtime of one RQ job before the worker kills it (RQ default: 180s).
+    job_timeout_seconds: int = 6 * 60 * 60
 
     # matches the values lib/main.py uses for its own reference pipeline run.
     momentum_buffer_size: int = 15

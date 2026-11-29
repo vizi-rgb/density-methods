@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 from config.config_loader import ConfigLoader, TrackerConfig
 from core.adapter.predictions_adapter_factory import StreamedPredictionsAdapterFactory
+from core.heatmap.birdseye.birds_eye_view_heatmap import BirdsEyeViewHeatmap
 from core.heatmap.birdseye.birds_eye_view_heatmap_builder import (
     BirdsEyeViewHeatmapBuilder,
 )
@@ -51,6 +52,9 @@ from core.heatmap.speed.speed_filter import SpeedFilter
 from core.heatmap.speed.speed_heatmap_builder import SpeedHeatmapBuilder
 from core.heatmap.tripwire.tripwire_heatmap_builder import TripwireHeatmapBuilder
 from core.heatmap.visualizer.birds_eye_view_visualizer import BirdsEyeViewVisualizer
+from core.heatmap.visualizer.calibration_points_visualizer import (
+    CalibrationPointsVisualizer,
+)
 from core.heatmap.visualizer.heatmap_visualizer import HeatmapVisualizer
 from core.heatmap.visualizer.roi_visualizer import RoiVisualizer
 from core.heatmap.visualizer.tripwire_visualizer import TripwireVisualizer
@@ -687,6 +691,42 @@ def read_metadata(video_path: Path) -> DataSourceInfo:
     return metadata
 
 
+def _birdseye_grid(
+    metadata: DataSourceInfo, transformation_matrix: list[list[float]]
+) -> BirdsEyeViewHeatmap:
+    """World-view grid geometry (size, world->grid projection) — the same one
+    every birds-eye track builds for itself from these inputs."""
+    camera_to_world_mapper = CameraToWorldMapper(
+        np.array(transformation_matrix, dtype=np.float32)
+    )
+    return (
+        BirdsEyeViewHeatmapBuilder()
+        .with_width(metadata.width)
+        .with_height(metadata.height)
+        .with_camera_to_world_mapper(camera_to_world_mapper)
+        .build()
+    )
+
+
+def _calibration_points_visualizer(
+    metadata: DataSourceInfo,
+    transformation_matrix: list[list[float]],
+    real_world_points: Sequence[Sequence[float]],
+    settings: Settings,
+) -> CalibrationPointsVisualizer:
+    """Calibration points in output-frame pixels (grid coords upscaled by
+    `birdseye_display_scale`, matching `run()`'s resize)."""
+    grid = _birdseye_grid(metadata, transformation_matrix)
+    scale = settings.birdseye_display_scale
+    offset = scale // 2  # centre of the upscaled grid cell
+    return CalibrationPointsVisualizer(
+        [
+            (p.x * scale + offset, p.y * scale + offset)
+            for p in grid.project_world_points([(x, y) for x, y in real_world_points])
+        ]
+    )
+
+
 def resolve_output_dimensions(
     view: str,
     metadata: DataSourceInfo,
@@ -702,16 +742,7 @@ def resolve_output_dimensions(
     if view != "world":
         return metadata.width, metadata.height
 
-    camera_to_world_mapper = CameraToWorldMapper(
-        np.array(transformation_matrix, dtype=np.float32)
-    )
-    grid = (
-        BirdsEyeViewHeatmapBuilder()
-        .with_width(metadata.width)
-        .with_height(metadata.height)
-        .with_camera_to_world_mapper(camera_to_world_mapper)
-        .build()
-    )
+    grid = _birdseye_grid(metadata, transformation_matrix)
     return (
         grid.width * settings.birdseye_display_scale,
         grid.height * settings.birdseye_display_scale,
@@ -724,6 +755,7 @@ def run(
     heatmap_request: dict[str, Any],
     settings: Settings,
     transformation_matrix: list[list[float]],
+    real_world_points: Sequence[Sequence[float]] | None = None,
 ) -> Iterator[np.ndarray]:
     """Yields one BGR overlay frame per input frame for `heatmap_request`."""
     view = heatmap_request.get("view", "camera")
@@ -771,6 +803,13 @@ def run(
         if view == "world"
         else None
     )
+    calibration_points_visualizer = (
+        _calibration_points_visualizer(
+            metadata, transformation_matrix, real_world_points, settings
+        )
+        if view == "world" and real_world_points
+        else None
+    )
 
     for raw_prediction in raw_predictions:
         processed = predictions_adapter.to_predictions(raw_prediction)
@@ -816,4 +855,7 @@ def run(
             background = cv2.resize(
                 background, output_dimensions, interpolation=cv2.INTER_NEAREST
             )
+        if calibration_points_visualizer is not None:
+            # After the resize so markers stay crisp at output resolution.
+            background = calibration_points_visualizer.draw(background)
         yield background

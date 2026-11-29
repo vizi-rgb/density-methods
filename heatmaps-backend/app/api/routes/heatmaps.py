@@ -14,7 +14,7 @@ from app.api.errors import ApiError
 from app.api.schemas import HeatmapJobRequest, HeatmapJobResponse
 from app.config import get_settings
 from app.domain.job import JobState, JobStatus
-from app.services.storage import load_calibration_matrix, new_id, video_source_path
+from app.services.storage import load_calibration, new_id, video_source_path
 from app.worker import queue as worker_queue
 
 router = APIRouter()
@@ -35,9 +35,14 @@ async def create_heatmap_job(
     if source_path is None:
         raise ApiError(404, "video_not_found", f"No video found with id {video_id!r}.")
 
-    transformation_matrix = load_calibration_matrix(settings, video_id)
-    if transformation_matrix is None:
-        transformation_matrix = CameraInfo().get_transformation_matrix().tolist()
+    calibration = load_calibration(settings, video_id)
+    if calibration is None:
+        camera_info = CameraInfo()
+        calibration = (
+            camera_info.get_transformation_matrix().tolist(),
+            camera_info.real_world_pts.tolist(),
+        )
+    transformation_matrix, real_world_points = calibration
 
     job_id = new_id()
     worker_queue.get_queue().enqueue(
@@ -47,8 +52,10 @@ async def create_heatmap_job(
         heatmap_request.model_dump(),
         str(request.base_url),
         transformation_matrix,
+        real_world_points,
         job_id=job_id,
         meta={"progress": 0},
+        job_timeout=settings.job_timeout_seconds,
         result_ttl=settings.job_ttl_seconds,
         failure_ttl=settings.job_ttl_seconds,
     )

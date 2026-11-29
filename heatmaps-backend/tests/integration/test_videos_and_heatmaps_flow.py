@@ -24,7 +24,8 @@ def _stub_video_normalization(monkeypatch):
 
 
 def _fake_process_video(
-    job_id, video_path_str, heatmap_request, base_url, transformation_matrix
+    job_id, video_path_str, heatmap_request, base_url, transformation_matrix,
+    real_world_points=None,
 ) -> None:
     job = get_current_job()
     assert job is not None

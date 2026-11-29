@@ -26,7 +26,7 @@ src/
   components/
     FileUpload.tsx        # file input + submit only — no options
     VideoPreview.tsx       # raw upload playback
-    PerspectiveCalibrator.tsx # 4-point calibration on a captured video frame (Konva)
+    PerspectiveCalibrator.tsx # 4-point calibration on a captured video frame (Konva), zoom/pan + JSON import/export
     HeatmapMenu.tsx          # Simple/Composed mode toggle + Add
     PrimitiveHeatmapFields.tsx # category + per-category params (shared: Simple mode & one composer layer)
     VisualizerFields.tsx       # the 3-field visualizer fieldset (shared: per-job & composed job-level)
@@ -41,6 +41,7 @@ src/
     describeComposedLayers.ts      # client-side label for composed jobs, mirrors backend's build_composed_label()
     primitiveHeatmapFields.ts       # PrimitiveFieldsValue + validity/build helpers (pure, no JSX — react-refresh needs component files to only export components)
     visualizerFields.ts               # VisualizerFieldsValue + validity/build helpers (same reason)
+    homographyFile.ts                  # calibration JSON build/parse/download; format shared with lib/core/helpers/homography_file.py
   types/index.ts        # AppState, HeatmapRequest, HeatmapLayer, ComposedHeatmapRequest, HeatmapJobRequest, VideoOutput, HeatmapJobEvent, HeatmapTileData
   App.tsx               # state machine + sessionStorage persistence (one blob: videoId/videoUrl/tiles)
 ```
@@ -100,6 +101,14 @@ No test runner. `pnpm build`+`pnpm lint` are the only automated checks.
   `* scale` inside an effect gated on `naturalSize`, using a `useRef` to
   capture the mount-time `initial` value so the effect doesn't need it in
   its dependency array.
+- **`PerspectiveCalibrator` zoom is a Konva stage transform only** (stage
+  `scale`/`x`/`y`). `points` stay in unzoomed stage coordinates — clicks use
+  `stage.getRelativePointerPosition()` — so the `/ scale` conversion to
+  natural pixels on submit/export ignores zoom. Marker sizes are divided by
+  `zoom` to stay constant on screen. The exported/imported JSON
+  (`utils/homographyFile.ts`) uses natural pixels; Python side reads it via
+  `core.helpers.homography_file.load_homography_matrix()` — change both
+  together.
 - **Tile labels are computed client-side** (`describeHeatmapRequest.ts`),
   immediately at Add-time, from the exact request object — not from the
   server's `output.label` (which only exists once a job completes, so

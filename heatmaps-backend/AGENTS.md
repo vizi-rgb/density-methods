@@ -123,6 +123,14 @@ monorepo) runs ruff/mypy/`pytest -m "not integration"` on push/PR touching
   previous design and still true here — a job sits `queued` forever with
   zero other symptom. Check `GET /health` — `workers_online: 0` with
   `queued_jobs > 0` is the exact signature.
+- **"ffmpeg process exited early" with no ffmpeg output = OOM kill.**
+  Confirmed live on a 4K video: `docker inspect` showed the worker container
+  `OOMKilled=true`, and the kernel SIGKILLed ffmpeg mid-job. Memory, not
+  CPU, limits the worker pool: each `SimpleWorker` keeps ~1.2 GB after its
+  first job, and one active 4K job needs ~1.7 GB (Python) + ~1.2 GB
+  (ffmpeg). That's why `docker-compose.yml` runs `${WORKER_POOL_SIZE:-2}`
+  workers (it was 5, which OOMed in Docker Desktop's ~8 GB VM even for a
+  single job). Raise the pool size only together with Docker's memory limit.
 - **Always use `--worker-class rq.worker.SimpleWorker`.** RQ's default
   fork-per-job worker crashes on macOS (`objc[...]: +[NSNumber initialize]
   may have been in progress...`) because torch/opencv link Objective-C

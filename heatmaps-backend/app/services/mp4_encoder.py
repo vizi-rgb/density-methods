@@ -8,6 +8,7 @@ without downloading the whole file first.
 
 from __future__ import annotations
 
+import signal
 import subprocess
 import threading
 from collections import deque
@@ -42,6 +43,14 @@ class Mp4Encoder:
             "libx264",
             "-crf",
             "18",
+            # Caps encoder memory: at 4K, x264's defaults (threads=auto,
+            # rc-lookahead=40) peak at ~1.6 GB per encoder; this is ~1.2 GB.
+            # Several jobs run in parallel inside one memory-limited container,
+            # and the OOM killer picks ffmpeg first.
+            "-threads",
+            "4",
+            "-x264-params",
+            "rc-lookahead=10",
             "-pix_fmt",
             "yuv420p",
             "-movflags",
@@ -72,22 +81,48 @@ class Mp4Encoder:
         try:
             self._process.stdin.write(frame.tobytes())
         except BrokenPipeError as exc:
+            # ffmpeg is already gone; reap it and let the stderr thread finish
+            # so the message has its real exit status and last log lines.
+            self._close_stdin()
+            try:
+                return_code: int | None = self._process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                return_code = None
+            self._stderr_thread.join(timeout=5)
             raise Mp4EncoderError(
-                f"ffmpeg process exited early: {self._tail_message()}"
+                f"ffmpeg process exited early{self._exit_reason(return_code)}: "
+                f"{self._tail_message()}"
             ) from exc
 
-    def close(self) -> None:
+    def _close_stdin(self) -> None:
+        # A dead ffmpeg leaves unflushed bytes in stdin's buffer; closing it
+        # here keeps that BrokenPipeError from resurfacing later during GC.
         if self._process.stdin is not None:
             try:
                 self._process.stdin.close()
             except BrokenPipeError:
                 pass
+
+    def close(self) -> None:
+        self._close_stdin()
         return_code = self._process.wait()
         self._stderr_thread.join(timeout=5)
         if return_code != 0:
             raise Mp4EncoderError(
-                f"ffmpeg exited with code {return_code}: {self._tail_message()}"
+                f"ffmpeg exited{self._exit_reason(return_code)}: {self._tail_message()}"
             )
+
+    @staticmethod
+    def _exit_reason(return_code: int | None) -> str:
+        if return_code is None:
+            return ""
+        if return_code == -signal.SIGKILL:
+            # The kernel OOM killer sends SIGKILL, and ffmpeg can't log anything
+            # before it dies, so stderr is empty in exactly this case.
+            return " (killed by SIGKILL, most likely out of memory)"
+        if return_code < 0:
+            return f" (killed by signal {-return_code})"
+        return f" with code {return_code}"
 
     def kill(self) -> None:
         self._process.kill()

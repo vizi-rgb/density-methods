@@ -24,10 +24,13 @@ services:
     build:
       context: ..
       dockerfile: heatmaps-backend/Dockerfile
-    # SimpleWorker: no forking. Also matches this project's documented v1
-    # design (single sequential worker, no concurrent job processing) and
-    # avoids fork-related crashes some ML libraries trigger on process fork.
-    command: ["uv", "run", "rq", "worker-pool", "-n", "5", "--worker-class", "rq.worker.SimpleWorker", "video-processing"]
+    # SimpleWorker: no forking — avoids fork-related crashes some ML libraries
+    # trigger on process fork.
+    # Pool size is memory-bound, not CPU-bound: each worker keeps ~1.2 GB after
+    # its first job, and one active 4K job needs ~1.7 GB (Python) + ~1.2 GB
+    # (ffmpeg). 5 workers OOM-killed ffmpeg inside Docker Desktop's ~8 GB VM.
+    # Raise WORKER_POOL_SIZE only together with Docker's memory limit.
+    command: ["uv", "run", "rq", "worker-pool", "-n", "${WORKER_POOL_SIZE:-2}", "--worker-class", "rq.worker.SimpleWorker", "video-processing"]
     environment:
       REDIS_URL: redis://redis:6379/0
     volumes:

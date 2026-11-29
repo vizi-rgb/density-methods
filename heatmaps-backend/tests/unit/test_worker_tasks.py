@@ -54,7 +54,7 @@ def test_run_job_success_sets_progress_and_output(tmp_path, monkeypatch) -> None
     monkeypatch.setattr(
         tasks_module.pipeline,
         "run",
-        lambda video_path, metadata, heatmap_request, settings, transformation_matrix: iter(
+        lambda video_path, metadata, heatmap_request, settings, transformation_matrix, **_: iter(
             [_FRAME, _FRAME]
         ),
     )
@@ -90,7 +90,7 @@ def test_run_job_success_uses_composed_label_for_composed_requests(
     monkeypatch.setattr(
         tasks_module.pipeline,
         "run",
-        lambda video_path, metadata, heatmap_request, settings, transformation_matrix: iter(
+        lambda video_path, metadata, heatmap_request, settings, transformation_matrix, **_: iter(
             [_FRAME]
         ),
     )
@@ -126,7 +126,7 @@ def test_run_job_success_uses_composed_label_for_composed_requests(
 
 
 def test_run_job_failure_records_error_and_kills_encoder(tmp_path, monkeypatch) -> None:
-    def _failing_run(video_path, metadata, heatmap_request, settings, transformation_matrix):
+    def _failing_run(video_path, metadata, heatmap_request, settings, transformation_matrix, **_):
         yield _FRAME
         raise RuntimeError("model exploded")
 

@@ -66,7 +66,7 @@ parametry detekcji w kodzie.
 
 | Parametr | Wybrane | Etap | Run | Uzasadnienie |
 |---|---|---|---|---|
-| imgsz | – | E1 | – | – |
+| imgsz | **1280** | E1 | `results/01_e1_detection/20261128-233444_imgsz` | vs 960: więcej pewnych detekcji (conf ≥ 0,4) i długich trajektorii, mapy głębiej w kadr, udział punktów w długich trackach ~bez zmian; 1920 odrzucony z powodu kosztu (fps YOLO 12, +~200 MB) przy malejącym zysku. Szczegóły: `01_e1_detection/README.md` |
 | conf | – | E1 | – | – |
 | track_buffer / L | – | E1 | – | – |
 | N | – | E2 | – | – |
@@ -150,14 +150,16 @@ Zadania:
 - [x] badane wartości (2026-11-28)
 - [x] decyzje (2026-11-28): conf wariant A; tb 30 w sweepie; PW całe nagrania
 - [x] infrastruktura cache + test zgodności z `model.track()` (E0)
-- [ ] cache detekcji per (wideo, imgsz) dla wszystkich 4 imgsz × 4 nagrania (gotowe: walking_people 640, gm_fontanna 640)
-- [ ] sweep imgsz — walking_people
-- [ ] sweep conf — walking_people
-- [ ] sweep track_buffer — walking_people
-- [ ] powtórzyć na PW (SK Fizyka, GM Fontanna, SK Golski)
-- [ ] klatki (decyzja autora 2026-11-26): dla każdej konfiguracji ramki prosto z YOLO (`raw.plot()`) + te same klatki po naszych modułach heatmap (ostatnia klatka mapy `all` bez zaniku, wybrane typy map) + zestawienie obok siebie
+- [x] cache detekcji per (wideo, imgsz) dla wszystkich 4 imgsz × 4 nagrania (`results/_cache/det/`, każdy w osobnym procesie)
+- [x] skrypt `01_e1_detection/run.py` (sweep imgsz / conf / track_buffer, `e1_summary.csv`, compare/, plots/)
+- [x] sweep imgsz — wszystkie 4 nagrania (run `results/01_e1_detection/20261128-233444_imgsz`; wyniki w `01_e1_detection/README.md`)
+- [x] wybór imgsz: **1280** (autor, 2026-11-29)
+- [ ] sweep conf — wszystkie 4 nagrania, imgsz 1280 (cache gotowy, tylko replay ~15 min): `uv run --project ../lib python 01_e1_detection/run.py --sweep conf --imgsz 1280`
+- [ ] sweep track_buffer — wszystkie 4 nagrania (po wyborze conf)
+- [x] PW w tych samych runach co walking_people (`--videos`, domyślnie wszystkie 4)
+- [x] klatki (decyzja autora 2026-11-26): dla każdej konfiguracji ramki prosto z YOLO (`raw.plot()`) + te same klatki po naszych modułach heatmap (ostatnia klatka mapy `all` bez zaniku, wybrane typy map) + zestawienie obok siebie
 - [ ] klatki z artefaktami, wskazane przez metryki (skoki liczby detekcji, krótkie tracki, nowe ID): ramki YOLO + heatmapa
-- [ ] dane per konfiguracja: detekcje/klatkę, tracki, rozkład conf, fps (YOLO / całość), szczytowy RSS; porównawcza tabela `e1_summary.csv` (1 wiersz = 1 konfiguracja)
+- [x] dane per konfiguracja: detekcje/klatkę, tracki, rozkład conf, fps (YOLO / całość), szczytowy RSS; porównawcza tabela `e1_summary.csv` (1 wiersz = 1 konfiguracja)
 - [ ] wybór wartości → tabela „Wybrane wartości”
 
 Zapis wyników E1:
@@ -254,3 +256,5 @@ Pełny potok: detekcja + tracking + wszystkie mapy + rysowanie i zapis klatek ws
 | 2026-11-28 | E1 | – | wartości: imgsz 640/960/1280/1920, conf 0,1/0,15/0,25/0,4, tb 1/5/10/20; interakcja conf z progami BoT-SORT opisana w E1 |
 | 2026-11-28 | E0 | `results/00_e0_infra/20261128-232421_walking_people_imgsz640`, `..._232514_gm_fontanna_imgsz640` | infrastruktura gotowa; cache == `model.track()` (ID identyczne); poprawione 2 bugi w `lib` (NOTES §2) |
 | 2026-11-28 | E1 | – | decyzje: conf wariant A, tb 30 w sweepie, PW całe; wszystkie nagrania i homografie PW dostępne; propozycja odstępu klatek z zanikiem: co 2 s |
+| 2026-11-29 | E1 | `results/01_e1_detection/20261128-233444_imgsz` | sweep imgsz (16 konf.): det/kl. ×1,5–2,4 (640→1920), fps YOLO 55→12, RSS +~330 MB; fragmentacja (tracki < 1 s) rośnie przy 1280/1920; wybór imgsz: autor |
+| 2026-11-29 | E1 | `results/01_e1_detection/20261128-233444_imgsz` | wybrano imgsz = 1280 (autor); uzasadnienie + tabele 960→1280 i 1280→1920 w `01_e1_detection/README.md`; następny: sweep conf przy imgsz 1280 |

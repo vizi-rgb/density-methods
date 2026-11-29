@@ -36,7 +36,8 @@ class ReplayConfig:
     track_buffer: int = 30
     map_params: MapParams = field(default_factory=MapParams)  # max_lost_frames forced = track_buffer
     vis: VisParams = field(default_factory=VisParams)
-    save_frames: list[int] = field(default_factory=list)
+    save_frames: list[int] = field(default_factory=list)  # YOLO frames (+ maps if map_frames is None)
+    map_frames: list[int] | None = None  # frames with map overlays; None = save_frames
     save_maps: list[str] | None = None  # None = all maps
     save_yolo: bool = True
     stats_every: int = 1
@@ -48,7 +49,7 @@ class ReplayConfig:
         return d
 
 
-def _metadata(video: VideoSpec, n_frames: int) -> DataSourceInfo:
+def _metadata(video: VideoSpec) -> DataSourceInfo:
     md = DataSourceInfoReader(video.path).read()
     assert md.fps, f"fps unknown for {video.path}"
     return md
@@ -69,7 +70,7 @@ def _summary_stats(values: np.ndarray) -> dict[str, float | None]:
 def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_dir: Path, label: str = "") -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     n = cache.n_frames
-    md = _metadata(video, n)
+    md = _metadata(video)
     fps = float(md.fps)
 
     cfg.map_params.max_lost_frames = cfg.track_buffer  # L = track_buffer (PLAN.md E1)
@@ -77,9 +78,11 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
     tracker = OfflineTracker(tcfg, cache.orig_shape)
     suite = HeatmapSuite(md, video, cfg.map_params)
     renderer = MapRenderer(cfg.vis)
-    save_set = set(cfg.save_frames)
+    yolo_set = set(cfg.save_frames) if cfg.save_yolo else set()
+    map_set = set(cfg.save_frames if cfg.map_frames is None else cfg.map_frames)
+    save_set = yolo_set | map_set
     save_maps = suite.map_names() if cfg.save_maps is None else [m for m in cfg.save_maps if m in suite.map_names()]
-    reader = SequentialFrameReader(video.path, cfg.save_frames) if save_set else None
+    reader = SequentialFrameReader(video.path, sorted(save_set)) if save_set else None
 
     hi, lo, new = tcfg["track_high_thresh"], tcfg["track_low_thresh"], tcfg["new_track_thresh"]
     rows: list[dict[str, Any]] = []
@@ -154,7 +157,7 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
             )
 
         need_stats = cfg.stats_every > 0 and (i % cfg.stats_every == 0 or i == n - 1)
-        if need_stats or i in save_set:
+        if need_stats or i in map_set:
             maps = suite.maps()
         if need_stats:
             row.update(map_stats(maps))
@@ -163,11 +166,12 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
             t_draw = time.perf_counter()
             if image is None:
                 raise RuntimeError(f"Could not read frame {i} from {video.path}")
-            if cfg.save_yolo:
+            if i in yolo_set:
                 imwrite(out_dir / "frames" / "yolo" / f"{i}.png", yolo_plot(image, ft, cache.names))
-            for name in save_maps:
-                img = renderer.render(name, maps[name], image, suite.overlay_for(name))
-                imwrite(out_dir / "frames" / map_dirname(name) / f"{i}.png", img)
+            if i in map_set:
+                for name in save_maps:
+                    img = renderer.render(name, maps[name], image, suite.overlay_for(name))
+                    imwrite(out_dir / "frames" / map_dirname(name) / f"{i}.png", img)
             row["draw_ms"] = (time.perf_counter() - t_draw) * 1000
 
         row["rss_mb_replay"] = rss_mb()
@@ -200,6 +204,7 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
         "label": label,
         "video": video.name,
         "cache_key": cache.key,
+        "detector": {k: cache.meta["params"][k] for k in ("weights", "imgsz", "iou", "conf_min", "device")},
         "config": cfg.to_dict(),
         "tracker_cfg": tcfg,
         "frames": n,
@@ -219,7 +224,10 @@ def run_config(cache: DetectionCache, video: VideoSpec, cfg: ReplayConfig, out_d
             "note": "yolo z runu cache (raw.speed); tracker + nasze moduły z replay; draw tylko dla zapisanych klatek",
         },
         "memory": {
-            "peak_rss_mb_cache_run": cache.meta["memory"]["peak_rss_mb"],
+            # getrusage peak is per PROCESS (monotonic): if several caches were built in one
+            # process it includes the earlier ones. Sampled max RSS is per cache build.
+            "peak_rss_mb_cache_run_process": cache.meta["memory"]["peak_rss_mb"],
+            "rss_mb_max_sampled_cache_run": cache.meta["memory"]["rss_mb_max_sampled"],
             "peak_rss_mb_replay_process": peak_rss_mb(),
         },
         "detections": {
@@ -258,6 +266,8 @@ def flat_summary(summary: dict[str, Any]) -> dict[str, Any]:
         "label": summary["label"],
         "video": summary["video"],
         "cache_key": summary["cache_key"],
+        "weights": summary.get("detector", {}).get("weights"),
+        "imgsz": summary.get("detector", {}).get("imgsz"),
         "conf": c["conf"],
         "track_buffer": c["track_buffer"],
         "N": c["map_params"]["momentum_buffer_size"],
@@ -273,9 +283,10 @@ def flat_summary(summary: dict[str, Any]) -> dict[str, Any]:
         "tracks_with_gaps": t["tracks_with_gaps"],
         "untracked_frames": t["untracked_frames"],
         "speed_median_km_h": summary["speed_km_h"]["median"],
+        "untracked_points": t["untracked_points"],
         "fps_yolo": summary["fps"]["yolo_only"],
         "fps_pipeline_est": summary["fps"]["pipeline_estimate"],
-        "peak_rss_mb_cache_run": summary["memory"]["peak_rss_mb_cache_run"],
+        "peak_rss_mb_cache_run": summary["memory"]["peak_rss_mb_cache_run_process"],
         "map_all_cam_sum": summary["maps_last"].get("camera/directional/all", {}).get("sum"),
         "map_all_cam_nz_pct": summary["maps_last"].get("camera/directional/all", {}).get("nz_pct"),
     }

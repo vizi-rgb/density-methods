@@ -38,6 +38,7 @@ from core.momentum.momentum import MomentumTracker
 from common.videos import VideoSpec
 
 DIRECTIONS = ("up", "down", "left", "right", "static", "all")
+MOVING = ("up", "down", "left", "right")  # derived bucket "moving" = sum of these (not in lib)
 REGION_BUCKETS = ("inside", "outside", "inside->outside", "outside->inside")
 ALL_TYPES = ("directional", "speed", "cluster", "roi", "tripwire")
 ALL_VIEWS = ("camera", "birdseye")
@@ -49,6 +50,8 @@ class MapParams:
 
     momentum_buffer_size: int = 15  # N
     max_lost_frames: int = 30  # L (= track_buffer)
+    static_threshold: float = 5.0  # px over the N-frame window below which a track is "static"
+    world_static_threshold: float = 0.05  # m, same for birds-eye (direction_label_world)
     half_life_time: float | None = None  # T½ [s], None = no decay
     speed_filters: tuple[tuple[str, float, float], ...] = (("slow", 0.0, 2.0), ("fast", 3.5, float("inf")))
     cluster_eps: float = 80.0  # px
@@ -90,7 +93,14 @@ class HeatmapSuite:
         md, p = self.metadata, self.params
         assert md.fps, f"fps unknown for {self.video.path}"
         self.mapper = CameraToWorldMapper(load_homography_matrix(self.video.homography))
-        self.momentum = MomentumTracker(md.fps, p.momentum_buffer_size, p.max_lost_frames, self.mapper)
+        self.momentum = MomentumTracker(
+            md.fps,
+            p.momentum_buffer_size,
+            p.max_lost_frames,
+            self.mapper,
+            static_threshold=p.static_threshold,
+            world_static_threshold=p.world_static_threshold,
+        )
         self.layers: list[_Layer] = []
         for view in p.views:
             for kind in p.types:
@@ -200,6 +210,9 @@ class HeatmapSuite:
                 out[f"{layer.view}/{layer.type}/{bucket}"] = (
                     arr if arr is not None else np.zeros(layer.shape, dtype=np.float32)
                 )
+            if layer.type == "directional":
+                prefix = f"{layer.view}/{layer.type}"
+                out[f"{prefix}/moving"] = sum(out[f"{prefix}/{b}"] for b in MOVING)
         return out
 
     def overlay_for(self, map_name: str) -> tuple[str, Any] | None:
@@ -210,10 +223,26 @@ class HeatmapSuite:
         return None
 
     def map_names(self) -> list[str]:
-        return [f"{l.view}/{l.type}/{b}" for l in self.layers for b in l.buckets]
+        names = []
+        for l in self.layers:
+            names += [f"{l.view}/{l.type}/{b}" for b in l.buckets]
+            if l.type == "directional":
+                names.append(f"{l.view}/{l.type}/moving")
+        return names
 
     def grid_shapes(self) -> dict[str, tuple[int, int]]:
         return {f"{l.view}/{l.type}": l.shape for l in self.layers}
+
+
+def birdseye_scale(suite: HeatmapSuite) -> float:
+    """Grid px per metre of the birds-eye layers (same geometry for every type)."""
+    for layer in suite.layers:
+        if layer.view != "birdseye":
+            continue
+        for obj in (layer.heatmap, getattr(layer.heatmap, "_inner", None)):
+            if obj is not None and hasattr(obj, "scale"):
+                return float(obj.scale)
+    raise RuntimeError("no birds-eye layer with a scale")
 
 
 def map_stats(maps: dict[str, np.ndarray]) -> dict[str, float]:

@@ -158,3 +158,20 @@ def compare_grid_from_dirs(
         return False
     imwrite(out_path, grid(images, used, ncols))
     return True
+
+
+def render_stats(hm: np.ndarray, sigma: float, fixed_max: float) -> dict[str, float]:
+    """Colour-index stats (0-255) with the HeatmapVisualizer normalisation (blur / (c_max * line peak))."""
+    vis = HeatmapVisualizer(fixed_max, 0.5, sigma)
+    blurred = cv2.GaussianBlur(hm.astype(np.float32), (0, 0), sigmaX=sigma)
+    peak = vis._get_peak_gaussian_kernel_value(blurred)
+    norm = np.clip(blurred / (fixed_max * peak) * 255.0, 0, 255).astype(np.uint8)
+    lit = norm > 0
+    sat = norm == 255
+    return {
+        "lit_pct": 100 * lit.mean(),  # any colour above the bottom of the colormap
+        "ge50pct_pct": 100 * (norm >= 128).mean(),  # upper half of the colormap (green-yellow-red)
+        "saturated_pct": 100 * sat.mean(),  # 255 = top of colormap (dark red)
+        "saturated_of_lit_pct": 100 * sat.sum() / lit.sum() if lit.any() else 0.0,
+        "norm_p99_of_lit": float(np.percentile(norm[lit], 99)) if lit.any() else 0.0,
+    }

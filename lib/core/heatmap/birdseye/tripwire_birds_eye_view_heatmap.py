@@ -33,6 +33,7 @@ class TripwireBirdsEyeViewHeatmap:
             .with_fps(builder.fps)
             .with_momentum_buffer_size(builder.momentum_buffer_size)
             .with_max_lost_frames(builder.max_lost_frames)
+            .with_horizon_margin(builder.horizon_margin)
             .with_polygon(polygon_points)
         )
         if builder.half_life_time is not None:

@@ -23,6 +23,14 @@ class CameraInfo:
             dtype=np.float32
         )
 
+    @classmethod
+    def from_json(cls, path) -> "CameraInfo":
+        from core.helpers.homography_file import load_homography_points
+
+        info = cls()
+        info.camera_pts, info.real_world_pts = load_homography_points(path)
+        return info
+
     def get_transformation_matrix(self):
         return cv2.getPerspectiveTransform(self.camera_pts, self.real_world_pts)
 

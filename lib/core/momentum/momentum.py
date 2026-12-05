@@ -15,16 +15,26 @@ def _should_be_tracked(track_id: int) -> bool:
 
 class MomentumTracker:
     def __init__(
-        self, fps: int, momentum_buffer_size: int, max_lost_frames: int = 10, camera_world_mapper: CameraToWorldMapper | None = None
+        self,
+        fps: int,
+        momentum_buffer_size: int,
+        max_lost_frames: int = 10,
+        camera_world_mapper: CameraToWorldMapper | None = None,
+        static_threshold: float = DirectionUtil.STATIC_THRESHOLD,
+        world_static_threshold: float = DirectionUtil.WORLD_STATIC_THRESHOLD,
     ) -> None:
         self.fps: int = fps
         self.momentum_buffer_size: int = momentum_buffer_size
         self.max_lost_frames: int = max_lost_frames
         self.id_pos_tracker: Dict[int, Deque[TrackedPoint]] = dict()
         self.id_speed_tracker: Dict[int, Deque[float]] = dict()
+        self.id_frame_tracker: Dict[int, Deque[int]] = dict()
+        self.frame_idx: int = 0
         self.lost_frames_counter: Dict[int, int] = Counter()
         self.get_direction_label = DirectionUtil.get_direction_label
         self.camera_to_world_mapper = camera_world_mapper
+        self.static_threshold: float = static_threshold
+        self.world_static_threshold: float = world_static_threshold
 
     def update_batch(
         self, track_ids: list[int], current_pos_list: list[TrackedPoint]
@@ -63,10 +73,13 @@ class MomentumTracker:
         if not self.is_id_tracked(track_id):
             self.id_pos_tracker[track_id] = deque(maxlen=self.momentum_buffer_size)
             self.id_speed_tracker[track_id] = deque(maxlen=self.momentum_buffer_size)
+            self.id_frame_tracker[track_id] = deque(maxlen=self.momentum_buffer_size)
 
         history = self.id_pos_tracker[track_id]
+        frames = self.id_frame_tracker[track_id]
         if len(history) == 0:
             history.append(current_pos)
+            frames.append(self.frame_idx)
             return TrackUpdate(
                 was_tracked=False,
                 first_point=None,
@@ -86,9 +99,9 @@ class MomentumTracker:
 
         first_point = history[0]
         last_point = history[-1]
-        frames_cnt = len(history)
+        frames_cnt = max(self.frame_idx - frames[0], 1)
         processed_segments: List[Tuple[TrackedPoint, TrackedPoint]] = []
-        direction: str = self.get_direction_label(first_point, current_pos)
+        direction: str = self.get_direction_label(first_point, current_pos, self.static_threshold)
         speed: float = self._get_camera_speed(first_point, current_pos, frames_cnt)
         real_speed: float | None = None
         direction_world: str | None = None
@@ -97,9 +110,10 @@ class MomentumTracker:
 
         if current_world_pos and self.camera_to_world_mapper:
             real_speed = self._get_real_speed(first_point_world, current_world_pos, track_id, frames_cnt)
-            direction_world = self.get_direction_label(first_point_world, current_world_pos, DirectionUtil.WORLD_STATIC_THRESHOLD)
+            direction_world = self.get_direction_label(first_point_world, current_world_pos, self.world_static_threshold)
 
         history.append(current_pos)
+        frames.append(self.frame_idx)
         if len(history) == self.momentum_buffer_size:
             processed_segments = [(last_point, current_pos)]
         elif len(history) == self.momentum_buffer_size - 1:
@@ -124,6 +138,7 @@ class MomentumTracker:
         )
 
     def flush_lost_tracks_buffers(self, current_track_ids: Set[int]):
+        current_track_ids = {i for i in current_track_ids if _should_be_tracked(i)}
         lost_frames_set = set(self.lost_frames_counter.keys())
         tracks_to_check_for_flush = lost_frames_set - current_track_ids
         track_updates: List[TrackUpdate] = []
@@ -138,19 +153,21 @@ class MomentumTracker:
                 self.lost_frames_counter.pop(track_id)
 
                 history = self.id_pos_tracker[track_id]
+                frames = self.id_frame_tracker[track_id]
                 were_segments_processed = len(history) >= self.momentum_buffer_size - 1
                 if len(history) == 0 or were_segments_processed:
                     self.id_pos_tracker.pop(track_id)
                     self.id_speed_tracker.pop(track_id, None)
+                    self.id_frame_tracker.pop(track_id, None)
                     continue
 
                 first_point, last_point, frames_cnt = (
                     history[0],
                     history[-1],
-                    len(history),
+                    max(frames[-1] - frames[0], 1),
                 )
                 flushed_segments = self.flush_momentum_buffer(track_id)
-                direction = self.get_direction_label(first_point, last_point)
+                direction = self.get_direction_label(first_point, last_point, self.static_threshold)
                 speed = self._get_camera_speed(first_point, last_point, frames_cnt)
                 real_speed = None
                 direction_world = None
@@ -158,7 +175,7 @@ class MomentumTracker:
                 if self.camera_to_world_mapper:
                     first_point_world, last_point_world = self.camera_to_world_mapper.map_batch([first_point, last_point])
                     real_speed = self._get_real_speed(first_point_world, last_point_world, track_id, frames_cnt)
-                    direction_world = self.get_direction_label(first_point_world, last_point_world, DirectionUtil.WORLD_STATIC_THRESHOLD)
+                    direction_world = self.get_direction_label(first_point_world, last_point_world, self.world_static_threshold)
 
                 flushed_segments_world = self._map_processed_segments_to_processed_segments_world(flushed_segments) if self.camera_to_world_mapper else []
                 track_updates.append(
@@ -181,7 +198,9 @@ class MomentumTracker:
                 )
                 self.id_pos_tracker.pop(track_id)
                 self.id_speed_tracker.pop(track_id, None)
+                self.id_frame_tracker.pop(track_id, None)
 
+        self.frame_idx += 1
         return track_updates
 
     def is_id_tracked(self, track_id: int) -> bool:

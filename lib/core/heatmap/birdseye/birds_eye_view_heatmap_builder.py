@@ -20,6 +20,7 @@ class BirdsEyeViewHeatmapBuilder:
     half_life_time: int | None = None
     momentum_buffer_size: int = 1
     max_lost_frames: int = 10
+    horizon_margin: float = 0.1
 
     def with_height(self, height: int) -> "BirdsEyeViewHeatmapBuilder":
         self.height = height
@@ -37,6 +38,10 @@ class BirdsEyeViewHeatmapBuilder:
         self, camera_to_world_mapper: CameraToWorldMapper
     ) -> "BirdsEyeViewHeatmapBuilder":
         self.camera_to_world_mapper = camera_to_world_mapper
+        return self
+
+    def with_horizon_margin(self, horizon_margin: float) -> "BirdsEyeViewHeatmapBuilder":
+        self.horizon_margin = horizon_margin
         return self
 
     def with_frames(self, frames_count: int) -> "BirdsEyeViewHeatmapBuilder":

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import List, Tuple, TYPE_CHECKING
+from typing import List, Sequence, Tuple, TYPE_CHECKING
+
+import numpy as np
 
 from core.momentum.domain import TrackedPoint, TrackUpdate, WorldPoint
 
 if TYPE_CHECKING:
     from core.heatmap.birdseye.birds_eye_view_heatmap_builder import BirdsEyeViewHeatmapBuilder
+
+_BOUNDS_SAMPLES_X = 65
+_BOUNDS_SAMPLES_Y = 37
 
 
 class BirdsEyeViewHeatmap:
@@ -17,15 +22,36 @@ class BirdsEyeViewHeatmap:
         self.camera_to_world_mapper = builder.camera_to_world_mapper
         self.granularity = builder.granularity
 
-        origin, x_edge = self.camera_to_world_mapper.map_batch([(0, 0), (builder.width, 0)])
-        _, y_edge = self.camera_to_world_mapper.map_batch([(0, 0), (0, builder.height)])
-        world_width = abs(x_edge.x - origin.x)
-        world_height = abs(y_edge.y - origin.y)
+        min_corner, max_corner = self._visible_world_bounds(
+            builder.width, builder.height, builder.horizon_margin
+        )
+        world_width = max(max_corner[0] - min_corner[0], 1e-6)
+        world_height = max(max_corner[1] - min_corner[1], 1e-6)
 
-        self.scale = builder.width / world_width
-        self.offset = (origin.x, origin.y)
+        self.scale = min(builder.width / world_width, builder.height / world_height)
+        self.offset = (min_corner[0], min_corner[1])
         self.width = 2 * max(int(world_width * self.scale / 2), 1)
         self.height = 2 * max(int(world_height * self.scale / 2), 1)
+
+    def _visible_world_bounds(
+        self, width: int, height: int, horizon_margin: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        M = np.asarray(self.camera_to_world_mapper.M, dtype=np.float64)
+        xs, ys = np.meshgrid(
+            np.linspace(0, width, _BOUNDS_SAMPLES_X),
+            np.linspace(0, height, _BOUNDS_SAMPLES_Y),
+        )
+        pixels = np.stack([xs.ravel(), ys.ravel(), np.ones(xs.size)], axis=1)
+        projected = pixels @ M.T
+        w = projected[:, 2] * np.sign(np.array([width / 2, height, 1.0]) @ M[2])
+
+        valid = w > 0
+        if not valid.any():
+            raise ValueError("Calibration maps the whole frame beyond the horizon.")
+        valid &= w >= horizon_margin * w[valid].max()
+
+        world = projected[valid, :2] / projected[valid, 2:3]
+        return world.min(axis=0), world.max(axis=0)
 
     def _project_point(self, point: WorldPoint | None) -> TrackedPoint | None:
         if point is None:
@@ -36,6 +62,11 @@ class BirdsEyeViewHeatmap:
         grid_x = min(max(grid_x, 0), self.width - 1)
         grid_y = min(max(grid_y, 0), self.height - 1)
         return TrackedPoint(grid_x, grid_y)
+
+    def project_world_points(
+        self, points: Sequence[tuple[float, float]]
+    ) -> list[TrackedPoint]:
+        return [self._project_point(WorldPoint(float(x), float(y))) for x, y in points]
 
     def _project_segments(
         self, segments: List[Tuple[WorldPoint, WorldPoint]]

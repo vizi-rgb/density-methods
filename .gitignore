@@ -6,3 +6,4 @@ data/weights/*
 !lib/data/weights/.gitkeep
 lib/out
 lib/results
+experiments
